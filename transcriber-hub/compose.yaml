@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-transcriber}
+      POSTGRES_USER: ${POSTGRES_USER:-transcriber}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transcriber}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-transcriber} -d ${POSTGRES_DB:-transcriber}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-transcriber}:${POSTGRES_PASSWORD:-transcriber}@postgres:5432/${POSTGRES_DB:-transcriber}
+      REDIS_URL: redis://redis:6379/0
+      AUDIO_DIR: /data/audio
+      IMPORT_DIR: /data/imports
+    volumes:
+      - ./data/audio:/data/audio
+      - ./data/imports:/data/imports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8000:8000"
+
+  web:
+    image: nginx:alpine
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_BASIC_AUTH_USER: ${APP_BASIC_AUTH_USER:-admin}
+      APP_BASIC_AUTH_PASS: ${APP_BASIC_AUTH_PASS:-change_me}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      - web
+      - api
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:
